@@ -8,19 +8,16 @@ import { ThemeToggle } from "./ThemeToggle";
 /* ---------------------------------------------------------------------------
  * Topbar
  * ---------------------------------------------------------------------------
- * Sticky top bar shown on every page inside the Shell. The global search
- * input that used to live here was removed when the Transactions page got
- * its own filter row (the prop was never wired up by the parent Shell, so
- * typing did nothing). The `onSearch` prop is therefore gone too.
- *
- * Right-hand cluster, in order:
+ * Sticky top bar shown on every page inside the Shell. The right-hand
+ * cluster is, in order:
  *   1. Currency selector — sets the user's display currency
  *   2. Theme toggle     — light / dark / system
- *   3. Profile dropdown — opens the menu (theme sub-picker, sign out, etc.)
+ *   3. Profile dropdown — opens the menu (theme sub-picker, sign out)
  *
- * The sticky bg uses `bg-bg/70` (the resolved surface color at 70% alpha)
- * so it picks up the active theme. The elevation prop bumps the alpha to
- * 90% and adds a stronger shadow once the user scrolls.
+ * Border treatment: a thin gradient line via `from-transparent via-
+ * border to-transparent` so the divider feels designed rather than
+ * mechanical. When the user scrolls past 8px, the surface gets the
+ * new layered card-hover shadow.
  * ---------------------------------------------------------------------------
  */
 
@@ -37,10 +34,10 @@ export function Topbar({
   return (
     <header
       className={clsx(
-        "sticky top-0 z-30 flex h-16 items-center gap-3 border-b px-4 transition-all duration-300 ease-smooth md:px-6",
+        "sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border px-4 transition-all duration-300 ease-smooth md:px-6",
         elevated
-          ? "border-primary-200/60 bg-bg/90 shadow-card-hover backdrop-blur"
-          : "border-border/60 bg-bg/70 backdrop-blur"
+          ? "bg-bg/90 shadow-card-hover backdrop-blur"
+          : "bg-bg/70 backdrop-blur"
       )}
     >
       <div className="ml-auto flex items-center gap-2">

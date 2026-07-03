@@ -1,16 +1,17 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Landmark, PiggyBank, Receipt, Sparkles, TrendingUp, X } from "lucide-react";
 import { format, subMonths } from "date-fns";
 import clsx from "clsx";
 import { Card, KpiCard, Button } from "@/components/ui/Primitives";
+import { Modal } from "@/components/ui/Modal";
 import { useTransactions, useBudgets, useLoans, useInvestments } from "@/hooks/useData";
 import { useCurrency } from "@/components/layout/CurrencyProvider";
 import { formatMoney } from "@/lib/money";
 import {
   categoryMonthComparison,
   categoryMonthHistory,
-  inMonth,
+  liftTransactions,
   monthlyTrend,
   pctChange,
   projectedMonthEnd,
@@ -49,8 +50,19 @@ export default function Dashboard() {
   const [detailCategory, setDetailCategory] =
     useState<CategoryMonthComparison | null>(null);
 
-  const ref = new Date();
-  const lastMonth = subMonths(ref, 1);
+  // `ref` is the dashboard's "now" anchor. We initialize it once via
+  // `useState` so it has a stable identity — every `useMemo` that uses
+  // it (the analytics calls below) can list `ref` in its deps without
+  // busting its cache on every render. Re-running the date math on
+  // every parent re-render was the single biggest reason the dashboard
+  // felt slow.
+  const [ref] = useState(() => new Date());
+  const lastMonth = useMemo(() => subMonths(ref, 1), [ref]);
+
+  // Lift tx.data to a TxRow[] once per tx.data change. The analytics
+  // functions take the lifted form so they can read `t.dateMs` without
+  // re-parsing the date string on every comparison.
+  const rows = useMemo(() => liftTransactions(tx.data), [tx.data]);
 
   // Number of months to show in the detail chart. 12 is a good default
   // — long enough to spot a seasonal pattern, short enough that the
@@ -59,32 +71,44 @@ export default function Dashboard() {
   const detailHistory = useMemo(
     () =>
       detailCategory
-        ? categoryMonthHistory(tx.data, detailCategory.categoryId, HISTORY_MONTHS, ref)
+        ? categoryMonthHistory(rows, detailCategory.categoryId, HISTORY_MONTHS, ref)
         : [],
-    [detailCategory, tx.data, ref]
+    [detailCategory, rows, ref]
+  );
+
+  // Month bounds are O(1) to compute and previously were inside `inMonth`
+  // for every tx on every analytics call. Hoisted + memoized here so the
+  // month-filter passes below stay cheap.
+  const thisMonthBounds = useMemo(
+    () => ({ startMs: new Date(ref.getFullYear(), ref.getMonth(), 1).getTime(), endMs: new Date(ref.getFullYear(), ref.getMonth() + 1, 0, 23, 59, 59, 999).getTime() }),
+    [ref]
+  );
+  const lastMonthBounds = useMemo(
+    () => ({ startMs: new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 1).getTime(), endMs: new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, 0, 23, 59, 59, 999).getTime() }),
+    [lastMonth]
   );
 
   const thisMonthTx = useMemo(
-    () => tx.data.filter((t) => inMonth(t, ref)),
-    [tx.data]
+    () => rows.filter((t) => t.dateMs >= thisMonthBounds.startMs && t.dateMs <= thisMonthBounds.endMs),
+    [rows, thisMonthBounds]
   );
   const lastMonthTx = useMemo(
-    () => tx.data.filter((t) => inMonth(t, lastMonth)),
-    [tx.data, lastMonth]
+    () => rows.filter((t) => t.dateMs >= lastMonthBounds.startMs && t.dateMs <= lastMonthBounds.endMs),
+    [rows, lastMonthBounds]
   );
 
-  const totals = totalsFor(thisMonthTx);
-  const lastTotals = totalsFor(lastMonthTx);
-  const trend = useMemo(() => monthlyTrend(tx.data, 6, ref), [tx.data]);
-  const byCat = useMemo(() => spendingByCategory(tx.data, ref), [tx.data]);
-  const top3 = useMemo(() => topCategories(tx.data, ref, 3), [tx.data]);
-  const projection = useMemo(() => projectedMonthEnd(tx.data), [tx.data]);
+  const totals = useMemo(() => totalsFor(thisMonthTx), [thisMonthTx]);
+  const lastTotals = useMemo(() => totalsFor(lastMonthTx), [lastMonthTx]);
+  const trend = useMemo(() => monthlyTrend(rows, 6, ref), [rows, ref]);
+  const byCat = useMemo(() => spendingByCategory(rows, ref), [rows, ref]);
+  const top3 = useMemo(() => topCategories(rows, ref, 3), [rows, ref]);
+  const projection = useMemo(() => projectedMonthEnd(rows), [rows]);
   // Per-category month-over-month breakdown for the new "Month over
   // month" card. Pre-sorted by the largest of the two months, so the
   // card always leads with the categories the user actually uses.
   const momByCategory = useMemo(
-    () => categoryMonthComparison(tx.data, ref),
-    [tx.data, ref]
+    () => categoryMonthComparison(rows, ref),
+    [rows, ref]
   );
   // Headline summary numbers for the card. We render the totals inline
   // in the card body so the user can see "spent 12% less than last
@@ -100,18 +124,21 @@ export default function Dashboard() {
   // so the number here stays in sync with what the user sees on /loans
   // the moment they mark or unmark an EMI.
   const loanOutstanding = useMemo(() => {
+    // Group the tx by loanId once, O(rows), so the inner loop per loan
+    // is O(paid transactions for that loan) instead of O(all rows).
+    const paidByLoan = new Map<string, number>();
+    for (const t of rows) {
+      if (t.loanId && t.loanMonthIndex != null) {
+        paidByLoan.set(t.loanId, (paidByLoan.get(t.loanId) ?? 0) + t.amount);
+      }
+    }
     let out = 0;
     for (const l of loans.data) {
-      let paid = 0;
-      for (const t of tx.data) {
-        if (t.loanId === l.id && t.loanMonthIndex != null) {
-          paid += t.amount;
-        }
-      }
+      const paid = paidByLoan.get(l.id) ?? 0;
       out += Math.max(0, l.principal - paid);
     }
     return out;
-  }, [loans.data, tx.data]);
+  }, [loans.data, rows]);
   const monthlyEmiTotal = useMemo(() => {
     let emi = 0;
     for (const l of loans.data) {
@@ -146,6 +173,10 @@ export default function Dashboard() {
     return { finalValue, invested, gains: finalValue - invested };
   }, [inv.data]);
 
+  // Stable callback so the memoized <TransactionTable> doesn't see a
+  // new `onDelete` reference on every render and skip its cache.
+  const onDeleteTx = useCallback((id: string) => tx.remove(id), [tx]);
+
   const loadSample = () => {
     if (tx.data.length > 0) {
       const ok = window.confirm("Replace existing data with sample data?");
@@ -164,7 +195,7 @@ export default function Dashboard() {
     <div className="space-y-6">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
             <span className="gradient-text">Dashboard</span>
           </h1>
           <p className="text-sm text-ink-soft">
@@ -257,7 +288,7 @@ export default function Dashboard() {
         ].map((k) => (
           <div
             key={k.key}
-            className="animate-fade-in-up"
+            className="animate-enter"
             style={{ animationDelay: `${k.delay}ms` }}
           >
             <KpiCard
@@ -267,25 +298,27 @@ export default function Dashboard() {
               hint={k.hint}
               tone={k.tone}
               icon={k.icon}
+              display
+              roll={false}
             />
           </div>
         ))}
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card title="Spending by category" className="lg:col-span-2 animate-fade-in-up" >
+        <Card title="Spending by category" className="lg:col-span-2 animate-enter" >
           <SpendingByCategory data={byCat} />
         </Card>
-        <Card title="Quick add" className="animate-fade-in-up" >
+        <Card title="Quick add" className="animate-enter" >
           <TransactionForm />
         </Card>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card title="Monthly trend" className="lg:col-span-2 animate-fade-in-up">
+        <Card title="Monthly trend" className="lg:col-span-2 animate-enter">
           <MonthlyTrend data={trend} />
         </Card>
-        <Card title="Top categories this month" className="animate-fade-in-up">
+        <Card title="Top categories this month" className="animate-enter">
           {top3.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-soft">No expenses yet.</p>
           ) : (
@@ -317,7 +350,8 @@ export default function Dashboard() {
 
       <Card
         title="Month over month — by category"
-        className="animate-fade-in-up"
+        className="animate-enter"
+        tone="elevated"
         action={
           // Headline figure for the whole card: how much MORE / LESS
           // the user spent this month vs last, regardless of which
@@ -384,11 +418,11 @@ export default function Dashboard() {
             See all →
           </a>
         }
-        className="animate-fade-in-up"
+        className="animate-enter"
       >
         <TransactionTable
-          data={thisMonthTx.slice(0, 6)}
-          onDelete={(id) => tx.remove(id)}
+          data={tx.data.slice(0, 6)}
+          onDelete={onDeleteTx}
           empty="Add your first transaction with the form above."
         />
       </Card>
@@ -417,10 +451,8 @@ export default function Dashboard() {
 // CategoryDetailModal
 // ---------------------------------------------------------------------------
 // Shown when the user clicks a category row in the "Month over month"
-// card. Renders the per-month history as a bar chart, plus a small
-// stats panel (this month, average, trend vs prior). The same shape as
-// the mark-paid modal: backdrop click + Esc close, no focus trap (the
-// chart and close button are the only tabbable elements).
+// card. Wrapped in the shared <Modal> primitive so the backdrop fade +
+// dialog scale-in are consistent with the rest of the app.
 function CategoryDetailModal({
   category,
   history,
@@ -430,72 +462,50 @@ function CategoryDetailModal({
   history: { month: string; amount: number; date: Date }[];
   onClose: () => void;
 }) {
-  // Esc closes the modal — matches the rest of the app's a11y
-  // expectations. We don't trap focus; the close button is the first
-  // tabbable element and Tab+Enter confirms.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="cat-detail-title"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-2xl rounded-2xl bg-surface p-5 shadow-soft"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
-            <span
-              className="h-9 w-9 shrink-0 rounded-xl"
-              style={{ background: category.color + "33" }}
-              aria-hidden
-            />
-            <div>
-              <h2
-                id="cat-detail-title"
-                className="text-base font-semibold text-ink"
-              >
-                {category.name} — last {history.length} months
-              </h2>
-              <p className="mt-0.5 text-xs text-ink-soft">
-                How your spending in this category has trended over time.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-1 text-ink-soft hover:bg-primary-50 hover:text-ink dark:hover:bg-primary-tint"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="mt-4">
-          <CategoryDetailChart
-            data={history}
-            categoryName={category.name}
-            categoryColor={category.color}
+    <Modal open onClose={onClose} labelledBy="cat-detail-title" className="max-w-2xl">
+      <div className="flex items-start justify-between">
+        <div className="flex items-center gap-3">
+          <span
+            className="h-9 w-9 shrink-0 rounded-xl"
+            style={{ background: category.color + "33" }}
+            aria-hidden
           />
+          <div>
+            <h2
+              id="cat-detail-title"
+              className="font-display text-lg font-semibold tracking-tight text-ink"
+            >
+              {category.name} — last {history.length} months
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-soft">
+              How your spending in this category has trended over time.
+            </p>
+          </div>
         </div>
-
-        <div className="mt-5 flex justify-end">
-          <Button variant="ghost" onClick={onClose}>
-            Close
-          </Button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1 text-ink-soft transition-colors duration-200 hover:bg-primary-tint hover:text-ink"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
-    </div>
+
+      <div className="mt-4">
+        <CategoryDetailChart
+          data={history}
+          categoryName={category.name}
+          categoryColor={category.color}
+        />
+      </div>
+
+      <div className="mt-5 flex justify-end">
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </Modal>
   );
 }

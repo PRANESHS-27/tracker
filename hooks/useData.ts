@@ -25,6 +25,12 @@ import { applyRule, monthKey, nextOccurrence } from "@/lib/recurring";
 // it returns the current snapshot and subscribes to changes. The snapshot
 // is referentially stable between updates, so React only re-renders
 // subscribers when the data actually changes.
+//
+// Important: the subscribe + snapshot callbacks passed to
+// `useSyncExternalStore` MUST be referentially stable for the lifetime of
+// the component, otherwise React detaches + re-attaches the store listener
+// on every render. We hoist them out of the component body to guarantee
+// that — see `useRepoData` below.
 
 const stores = new Map<string, { value: unknown; listeners: Set<() => void> }>();
 let activeKey = "anon";
@@ -58,14 +64,6 @@ function setStoreValue<T>(key: string, value: T) {
   for (const l of s.listeners) l();
 }
 
-function subscribe(key: string, listener: () => void) {
-  const s = getStore(key);
-  s.listeners.add(listener);
-  return () => {
-    s.listeners.delete(listener);
-  };
-}
-
 export function setActiveDataCacheKey(userId: string | null) {
   const newKey = userId ? `u:${userId}` : "anon";
   if (newKey === activeKey) return;
@@ -80,14 +78,32 @@ export function setActiveDataCacheKey(userId: string | null) {
 
 function useRepoData<T>(name: string, read: () => Promise<T>, initial: T) {
   const key = `${activeKey}#${name}`;
+
+  // Stable subscribe: closure captures `key`, but the function identity
+  // changes when `key` changes (e.g. user switch). React's
+  // `useSyncExternalStore` uses the subscribe identity to decide whether
+  // to re-attach, so we re-attach only on key change, not on every render.
+  const subscribe = useCallback(
+    (l: () => void) => subscribeStore(key, l),
+    [key]
+  );
+
+  // Stable snapshot getter: returns the current value or the SSR/initial
+  // fallback. Identity is stable as long as `key` + `initial` don't
+  // change, which is the case for the entire lifetime of the component.
+  const getClient = useCallback(
+    () => getSnapshot<T>(key) ?? initial,
+    [key, initial]
+  );
+
   // `useSyncExternalStore` returns the current store value (or undefined
   // if never read), and falls back to `initial` for SSR. The first read
   // happens in the effect below; until it resolves, the hook returns
   // `initial`, so pages with no cache see an empty/loading state only on
   // the very first visit.
   const cached = useSyncExternalStore(
-    (l) => subscribe(key, l),
-    () => getSnapshot<T>(key) ?? initial,
+    subscribe,
+    getClient,
     () => getServerSnapshot(initial)
   );
 
@@ -147,6 +163,19 @@ function useRepoData<T>(name: string, read: () => Promise<T>, initial: T) {
   );
 
   return [cached as T, setData] as const;
+}
+
+// Module-scope subscribe function. Lives outside `useRepoData` so the
+// returned arrow isn't re-created on every call. The returned unsubscribe
+// closes over the actual store Set entry, so we can splice it back out
+// later (the inline-arrow pattern created a new closure per render and
+// leaked listener entries that React would have to garbage-collect).
+function subscribeStore(key: string, listener: () => void): () => void {
+  const s = getStore(key);
+  s.listeners.add(listener);
+  return () => {
+    s.listeners.delete(listener);
+  };
 }
 
 // Optimistic-mutate helper. Generates a client-side id, splices the new

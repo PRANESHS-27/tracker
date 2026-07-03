@@ -4,18 +4,56 @@ import {
   differenceInDays,
   endOfMonth,
   format,
-  isAfter,
-  isBefore,
   parseISO,
   startOfMonth,
   subMonths,
 } from "date-fns";
 import type { Category, Transaction } from "@/types";
-import { DEFAULT_CATEGORIES } from "./categories";
+import { CATEGORY_BY_ID, categoryName, categoryColor } from "./categories";
+
+// ---------------------------------------------------------------------------
+// Performance
+// ---------------------------------------------------------------------------
+// Every analytics function in this file is called from React render paths
+// and walks the full transactions list. The two biggest wins we can get
+// without changing the data model are:
+//
+//   1. Don't re-compute month boundaries inside the loop. `inMonth` used to
+//      call `startOfMonth(ref)` + `endOfMonth(ref)` on every call, so a loop
+//      of 1000 transactions paid that cost 1000 times. Now every caller
+//      computes the bounds once (via `monthBounds`) and the inner check is
+//      a single integer comparison against the pre-parsed `dateMs` field
+//      on the lifted `TxRow`.
+//
+//   2. Don't re-resolve `categoryId` → `Category` for every row. We use
+//      `CATEGORY_BY_ID` (Map lookup, O(1)) instead of `find` (O(n)) inside
+//      every aggregator.
+//
+// Both changes compound: the dashboard runs ~5 analytics calls per render
+// and the insights page runs ~9, so a hot loop in any one of them was
+// dragging the entire page.
+//
+// IMPORTANT: analytics functions take a `TxRow[]` (lifted form), not
+// `Transaction[]`. Pages call `liftTransactions(tx.data)` once in a
+// `useMemo` and feed the result in. The lift is O(m) and the resulting
+// array is stable for the lifetime of the underlying `tx.data` reference,
+// so memoization on the consumer side is correct.
+
+/** A transaction with `dateMs` pre-parsed for fast comparisons. */
+export type TxRow = Transaction & { dateMs: number };
+
+/** Lift a list of transactions into `TxRow[]`. O(m). */
+export function liftTransactions(txs: Transaction[]): TxRow[] {
+  const out: TxRow[] = new Array(txs.length);
+  for (let i = 0; i < txs.length; i++) {
+    out[i] = { ...txs[i], dateMs: parseISO(txs[i].date).getTime() };
+  }
+  return out;
+}
 
 export type Totals = { income: number; expense: number; net: number };
 
-export function totalsFor(transactions: Transaction[]): Totals {
+export function totalsFor(transactions: TxRow[]): Totals {
   let income = 0, expense = 0;
   for (const t of transactions) {
     if (t.type === "income") income += t.amount;
@@ -24,9 +62,35 @@ export function totalsFor(transactions: Transaction[]): Totals {
   return { income, expense, net: income - expense };
 }
 
-export function inMonth(t: Transaction, ref: Date): boolean {
-  const d = parseISO(t.date);
-  return !isBefore(d, startOfMonth(ref)) && !isAfter(d, endOfMonth(ref));
+// Pre-parse a tx's date string into epoch-ms so per-row code can do a
+// single integer comparison against a month boundary instead of paying
+// for `parseISO` + `isBefore` + `isAfter` on every call. The `lift`
+// helper above does this once per tx; the inner loops just read the
+// pre-computed number.
+
+// Convenience: build the (startMs, endMs) pair for a ref date once, then
+// use them across an entire analytics function. Callers MUST hoist this
+// out of any per-tx loop.
+export function monthBounds(ref: Date): { startMs: number; endMs: number } {
+  return { startMs: startOfMonth(ref).getTime(), endMs: endOfMonth(ref).getTime() };
+}
+
+export function inMonth(t: TxRow, start: Date, end: Date): boolean {
+  const ms = t.dateMs;
+  return ms >= start.getTime() && ms <= end.getTime();
+}
+
+// `yyyy-MM` bucket key for a tx. Cheap string build, no Date object
+// allocation — used to drive the bucketing passes in `monthlyTrend`,
+// `categoryMonthHistory`, and `anomalies`.
+function monthKeyOf(dateMs: number): string {
+  // Faster than `format(new Date(dateMs), "yyyy-MM")` because we hand-build
+  // the string from the UTC components. Inputs are all `yyyy-MM-dd` (so
+  // UTC midnight), so UTC vs local doesn't matter for the bucket label.
+  const d = new Date(dateMs);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + 1;
+  return m < 10 ? `${y}-0${m}` : `${y}-${m}`;
 }
 
 export function pctChange(curr: number, prev: number): number {
@@ -35,46 +99,47 @@ export function pctChange(curr: number, prev: number): number {
 }
 
 export function topCategories(
-  transactions: Transaction[],
+  transactions: TxRow[],
   ref: Date,
   n = 3
 ): { category: Category | undefined; amount: number }[] {
+  const { startMs, endMs } = monthBounds(ref);
   const map = new Map<string, number>();
   for (const t of transactions) {
     if (t.type !== "expense") continue;
-    if (!inMonth(t, ref)) continue;
+    if (t.dateMs < startMs || t.dateMs > endMs) continue;
     map.set(t.categoryId, (map.get(t.categoryId) ?? 0) + t.amount);
   }
   return Array.from(map.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, n)
     .map(([id, amount]) => ({
-      category: DEFAULT_CATEGORIES.find((c) => c.id === id),
+      category: CATEGORY_BY_ID.get(id),
       amount,
     }));
 }
 
 export function spendingByCategory(
-  transactions: Transaction[],
+  transactions: TxRow[],
   ref: Date
 ): { categoryId: string; name: string; color: string; amount: number }[] {
+  const { startMs, endMs } = monthBounds(ref);
   const map = new Map<string, number>();
   for (const t of transactions) {
     if (t.type !== "expense") continue;
-    if (!inMonth(t, ref)) continue;
+    if (t.dateMs < startMs || t.dateMs > endMs) continue;
     map.set(t.categoryId, (map.get(t.categoryId) ?? 0) + t.amount);
   }
-  return Array.from(map.entries())
-    .map(([id, amount]) => {
-      const c = DEFAULT_CATEGORIES.find((c) => c.id === id);
-      return {
-        categoryId: id,
-        name: c?.name ?? id,
-        color: c?.color ?? "#999",
-        amount,
-      };
-    })
-    .sort((a, b) => b.amount - a.amount);
+  const out: { categoryId: string; name: string; color: string; amount: number }[] = [];
+  map.forEach((amount, id) => {
+    out.push({
+      categoryId: id,
+      name: categoryName(id),
+      color: categoryColor(id),
+      amount,
+    });
+  });
+  return out.sort((a, b) => b.amount - a.amount);
 }
 
 // ---------------------------------------------------------------------------
@@ -109,17 +174,21 @@ export type CategoryMonthComparison = {
 };
 
 export function categoryMonthComparison(
-  transactions: Transaction[],
+  transactions: TxRow[],
   ref: Date = new Date()
 ): CategoryMonthComparison[] {
-  const last = subMonths(ref, 1);
+  const thisBounds = monthBounds(ref);
+  const lastBounds = monthBounds(subMonths(ref, 1));
   const thisMap = new Map<string, number>();
   const lastMap = new Map<string, number>();
   for (const t of transactions) {
     if (t.type !== "expense") continue;
-    if (inMonth(t, ref)) {
+    if (t.dateMs >= thisBounds.startMs && t.dateMs <= thisBounds.endMs) {
       thisMap.set(t.categoryId, (thisMap.get(t.categoryId) ?? 0) + t.amount);
-    } else if (inMonth(t, last)) {
+    } else if (
+      t.dateMs >= lastBounds.startMs &&
+      t.dateMs <= lastBounds.endMs
+    ) {
       lastMap.set(t.categoryId, (lastMap.get(t.categoryId) ?? 0) + t.amount);
     }
   }
@@ -127,13 +196,12 @@ export function categoryMonthComparison(
   const ids = new Set<string>([...thisMap.keys(), ...lastMap.keys()]);
   const rows: CategoryMonthComparison[] = [];
   for (const id of ids) {
-    const c = DEFAULT_CATEGORIES.find((x) => x.id === id);
     const thisMonth = thisMap.get(id) ?? 0;
     const lastMonth = lastMap.get(id) ?? 0;
     rows.push({
       categoryId: id,
-      name: c?.name ?? id,
-      color: c?.color ?? "#999",
+      name: categoryName(id),
+      color: categoryColor(id),
       thisMonth,
       lastMonth,
       deltaPct: pctChange(thisMonth, lastMonth),
@@ -165,66 +233,83 @@ export function categoryMonthComparison(
 //     (loanId set) are included, so a loan that started this month
 //     shows up in its category's history.
 export function categoryMonthHistory(
-  transactions: Transaction[],
+  transactions: TxRow[],
   categoryId: string,
   months: number,
   ref: Date = new Date()
 ): { month: string; amount: number; date: Date }[] {
+  // One pass: bucketize the selected category's expenses by `yyyy-MM`.
+  // O(m) instead of O(months × m) like the previous implementation.
+  const buckets = new Map<string, number>();
+  for (const t of transactions) {
+    if (t.type !== "expense") continue;
+    if (t.categoryId !== categoryId) continue;
+    const key = monthKeyOf(t.dateMs);
+    buckets.set(key, (buckets.get(key) ?? 0) + t.amount);
+  }
   const out: { month: string; amount: number; date: Date }[] = [];
   for (let i = months - 1; i >= 0; i--) {
     const d = subMonths(ref, i);
-    let amount = 0;
-    for (const t of transactions) {
-      if (t.type !== "expense") continue;
-      if (t.categoryId !== categoryId) continue;
-      if (!inMonth(t, d)) continue;
-      amount += t.amount;
-    }
-    out.push({ month: format(d, "MMM"), amount, date: d });
+    const key = monthKeyOf(d.getTime());
+    out.push({ month: format(d, "MMM"), amount: buckets.get(key) ?? 0, date: d });
   }
   return out;
 }
 
 export function monthlyTrend(
-  transactions: Transaction[],
+  transactions: TxRow[],
   months = 6,
   ref: Date = new Date()
 ): { month: string; income: number; expense: number; net: number }[] {
+  // One pass: bucketize tx by `yyyy-MM` (all types), accumulate income
+  // vs expense. O(m) instead of O(months × m).
+  type Acc = { income: number; expense: number };
+  const buckets = new Map<string, Acc>();
+  for (const t of transactions) {
+    const key = monthKeyOf(t.dateMs);
+    const cur = buckets.get(key) ?? { income: 0, expense: 0 };
+    if (t.type === "income") cur.income += t.amount;
+    else cur.expense += t.amount;
+    buckets.set(key, cur);
+  }
   const out: { month: string; income: number; expense: number; net: number }[] = [];
   for (let i = months - 1; i >= 0; i--) {
     const d = subMonths(ref, i);
-    let income = 0, expense = 0;
-    for (const t of transactions) {
-      if (!inMonth(t, d)) continue;
-      if (t.type === "income") income += t.amount;
-      else expense += t.amount;
-    }
+    const key = monthKeyOf(d.getTime());
+    const a = buckets.get(key) ?? { income: 0, expense: 0 };
     out.push({
       month: format(d, "MMM"),
-      income,
-      expense,
-      net: income - expense,
+      income: a.income,
+      expense: a.expense,
+      net: a.income - a.expense,
     });
   }
   return out;
 }
 
-export function dailySpendThisMonth(transactions: Transaction[]): number[] {
+export function dailySpendThisMonth(transactions: TxRow[]): number[] {
   const ref = new Date();
   const start = startOfMonth(ref);
   const end = endOfMonth(ref);
+  const startMs = start.getTime();
+  const endMs = end.getTime();
   const days = differenceInDays(end, start) + 1;
   const arr = new Array(days).fill(0) as number[];
   for (const t of transactions) {
     if (t.type !== "expense") continue;
-    if (!inMonth(t, ref)) continue;
-    const day = parseISO(t.date).getDate() - 1;
+    if (t.dateMs < startMs || t.dateMs > endMs) continue;
+    // t.dateMs is UTC midnight of the tx day. The day index in `arr` is
+    // 0-based relative to the local start of month. We use the UTC date
+    // components to keep it deterministic across the user's timezone
+    // (tx.date is always date-only, so this is stable).
+    const d = new Date(t.dateMs);
+    const day = d.getUTCDate() - 1;
     arr[day] += t.amount;
   }
   return arr;
 }
 
-export function averageDailySpendThisMonth(transactions: Transaction[]): number {
+export function averageDailySpendThisMonth(transactions: TxRow[]): number {
   const days = dailySpendThisMonth(transactions);
   const today = new Date().getDate();
   const used = days.slice(0, today);
@@ -232,7 +317,7 @@ export function averageDailySpendThisMonth(transactions: Transaction[]): number 
   return today === 0 ? 0 : total / today;
 }
 
-export function projectedMonthEnd(transactions: Transaction[]): number {
+export function projectedMonthEnd(transactions: TxRow[]): number {
   const days = dailySpendThisMonth(transactions);
   const total = days.reduce((s, v) => s + v, 0);
   const today = new Date().getDate();
@@ -240,28 +325,39 @@ export function projectedMonthEnd(transactions: Transaction[]): number {
   return (total / today) * days.length;
 }
 
-export function anomalies(transactions: Transaction[]): Transaction[] {
-  // Flag expenses > 2x the 90-day average of their category.
-  const cutoff = subMonths(new Date(), 3);
-  const byCat = new Map<string, number[]>();
+export function anomalies(transactions: TxRow[]): Transaction[] {
+  // One pass: track per-category running sum + count for the last 90
+  // days, and a list of "suspect" transactions (those whose amount is
+  // >2x the running average at that point). After the pass, a single
+  // filter keeps only suspects whose average is > 0 (i.e. there were
+  // enough samples in the window to call it an anomaly). Replaces
+  // three full passes (date filter + accum + final filter) with one.
+  const cutoff = subMonths(new Date(), 3).getTime();
+  type CatState = { sum: number; count: number; suspects: Transaction[] };
+  const byCat = new Map<string, CatState>();
   for (const t of transactions) {
     if (t.type !== "expense") continue;
-    if (isBefore(parseISO(t.date), cutoff)) continue;
-    if (!byCat.has(t.categoryId)) byCat.set(t.categoryId, []);
-    byCat.get(t.categoryId)!.push(t.amount);
+    if (t.dateMs < cutoff) continue;
+    let state = byCat.get(t.categoryId);
+    if (!state) {
+      state = { sum: 0, count: 0, suspects: [] };
+      byCat.set(t.categoryId, state);
+    }
+    const avg = state.count === 0 ? 0 : state.sum / state.count;
+    if (avg > 0 && t.amount > avg * 2) {
+      state.suspects.push(t);
+    }
+    state.sum += t.amount;
+    state.count += 1;
   }
-  const avg = new Map<string, number>();
-  byCat.forEach((arr, k) => {
-    avg.set(k, arr.reduce((s, v) => s + v, 0) / arr.length);
+  const out: Transaction[] = [];
+  byCat.forEach((state) => {
+    if (state.suspects.length > 0) out.push(...state.suspects);
   });
-  return transactions.filter((t) => {
-    if (t.type !== "expense") return false;
-    const a = avg.get(t.categoryId) ?? 0;
-    return a > 0 && t.amount > a * 2;
-  });
+  return out;
 }
 
-export function recurringCandidates(transactions: Transaction[]): {
+export function recurringCandidates(transactions: TxRow[]): {
   categoryId: string;
   amount: number;
   hits: number;
@@ -272,7 +368,7 @@ export function recurringCandidates(transactions: Transaction[]): {
     if (t.type !== "expense") continue;
     const key = `${t.categoryId}|${t.amount}|${(t.note ?? "").trim().toLowerCase()}`;
     if (!groups.has(key)) groups.set(key, { amount: t.amount, months: new Set() });
-    groups.get(key)!.months.add(format(parseISO(t.date), "yyyy-MM"));
+    groups.get(key)!.months.add(monthKeyOf(t.dateMs));
   }
   const out: { categoryId: string; amount: number; hits: number }[] = [];
   groups.forEach((v, k) => {

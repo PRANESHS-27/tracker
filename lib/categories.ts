@@ -24,6 +24,26 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: "other-out",  name: "Other",         icon: "Circle",          color: "#4B5A50", type: "expense" },
 ];
 
+// O(1) id → Category lookup. The previous `DEFAULT_CATEGORIES.find(c => c.id === id)`
+// was called inside loops on every analytics call, turning O(m) aggregators into
+// O(m·n) and making the dashboard noticeably lag on large transaction lists.
+export const CATEGORY_BY_ID: Map<string, Category> = new Map(
+  DEFAULT_CATEGORIES.map((c) => [c.id, c])
+);
+
 export function getCategory(id: string): Category | undefined {
-  return DEFAULT_CATEGORIES.find((c) => c.id === id);
+  return CATEGORY_BY_ID.get(id);
+}
+
+// Common-case helper for code that just wants the human-readable name. Saves
+// the property access in hot loops (transactions table rows, KPIs, etc.).
+export function categoryName(id: string): string {
+  return CATEGORY_BY_ID.get(id)?.name ?? id;
+}
+
+// Same for color. Falls back to a neutral gray for unknown ids so the UI
+// doesn't have to special-case the "missing" path.
+export const FALLBACK_CATEGORY_COLOR = "#999";
+export function categoryColor(id: string): string {
+  return CATEGORY_BY_ID.get(id)?.color ?? FALLBACK_CATEGORY_COLOR;
 }

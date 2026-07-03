@@ -18,10 +18,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [scrolled, setScrolled] = useState(false);
   const pathname = usePathname();
   const isAuthPage = pathname ? AUTH_ROUTES.has(pathname) : false;
-  // Mount the rules hook once at the shell level (but only outside auth
-  // pages) so the recurring-rule materializer runs on every page visit,
-  // not only when the user is looking at /transactions. The hook
-  // renders no UI — it just fires its mount-effect.
   const materializer = isAuthPage ? null : <RecurringMaterializer />;
 
   useEffect(() => {
@@ -32,9 +28,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (pathname && AUTH_ROUTES.has(pathname)) {
-    // Auth pages own their own layout (gradient bg + centered card), so
-    // we skip the shell entirely. The route group `(auth)` doesn't override
-    // the root layout's `<Shell>`, so we have to short-circuit here.
     return <>{children}</>;
   }
 
@@ -45,7 +38,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <Topbar currency={currency} onCurrencyChange={setCurrency} elevated={scrolled} />
         <main
           key={pathname}
-          className="flex-1 animate-fade-in-up px-4 pb-24 pt-6 md:px-8 md:pb-10"
+          className="flex-1 animate-enter px-4 pb-24 pt-6 md:px-8 md:pb-10"
           style={{ animationDelay: "60ms" }}
         >
           {children}
@@ -57,21 +50,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/* ---------------------------------------------------------------------------
- * RecurringMaterializer
- * ---------------------------------------------------------------------------
- * Headless component that mounts the recurring-rules hook on non-auth
- * pages. Lives in its own component so we can opt in/out via the
- * parent render path without violating the Rules of Hooks (the hook
- * call has to happen unconditionally on every render of THIS
- * component, which is fine because the parent decides whether this
- * component is in the tree at all).
- *
- * Returning `null` here means no DOM is rendered. The hook's
- * side-effect — `runDue` on mount — is what we want; the returned
- * `data` is ignored.
- * ---------------------------------------------------------------------------
- */
 function RecurringMaterializer() {
   useRecurringRules();
   return null;

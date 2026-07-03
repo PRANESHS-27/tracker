@@ -28,37 +28,37 @@ export function AuthCard({
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-b from-primary-500 to-primary-600 text-white shadow-glow">
             <Wallet className="h-5 w-5" />
           </span>
-          <span className="text-lg font-semibold text-ink">Mintly</span>
+          <span className="font-display text-lg font-semibold tracking-tight text-ink">Mintly</span>
         </Link>
 
         <div
-          className="relative overflow-hidden rounded-3xl border border-border bg-bg/90 p-6 shadow-card-hover backdrop-blur sm:p-8 animate-fade-in-up"
+          className="relative overflow-hidden rounded-3xl border border-border bg-bg/90 p-6 shadow-card-hover backdrop-blur sm:p-8 animate-enter surface-elevated"
           style={{ animationDelay: "60ms" }}
         >
           {/* top accent line */}
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary-300 via-primary-500 to-primary-300" />
           <h1
-            className="text-2xl font-semibold tracking-tight text-ink animate-fade-in-up"
+            className="font-display text-2xl font-semibold tracking-tight text-ink animate-enter"
             style={{ animationDelay: "120ms" }}
           >
             {title}
           </h1>
           {subtitle && (
             <p
-              className="mt-1 text-sm text-ink-soft animate-fade-in-up"
+              className="mt-1 text-sm text-ink-soft animate-enter"
               style={{ animationDelay: "180ms" }}
             >
               {subtitle}
             </p>
           )}
-          <div className="mt-6 animate-fade-in-up" style={{ animationDelay: "240ms" }}>
+          <div className="mt-6 animate-enter" style={{ animationDelay: "240ms" }}>
             {children}
           </div>
         </div>
 
         {footer && (
           <div
-            className="mt-4 text-center text-sm text-ink-soft animate-fade-in"
+            className="mt-4 text-center text-sm text-ink-soft animate-enter"
             style={{ animationDelay: "360ms" }}
           >
             {footer}

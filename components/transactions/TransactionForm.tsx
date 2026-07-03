@@ -6,7 +6,7 @@ import { Button, Input, Label, Select, Badge } from "@/components/ui/Primitives"
 import { useTransactions, useBudgets, useLoans } from "@/hooks/useData";
 import { DEFAULT_CATEGORIES, getCategory } from "@/lib/categories";
 import { formatAmount, formatMoney, majorToMinor } from "@/lib/money";
-import { inMonth } from "@/lib/analytics";
+import { liftTransactions, monthBounds } from "@/lib/analytics";
 import { Landmark, Sparkles, Plus } from "lucide-react";
 import clsx from "clsx";
 
@@ -43,11 +43,24 @@ export function TransactionForm({ onSaved }: { onSaved?: () => void }) {
   // for this month updates here. If a budget exists, show how much of it would
   // be used including the new amount — that's the "smart" feel.
   const cat = getCategory(categoryId);
+  // Stable "now" anchor + pre-computed month bounds, so the per-tx
+  // month check is a single integer comparison against `dateMs`. The
+  // previous version called `inMonth(t, new Date())` on every tx, which
+  // re-ran `startOfMonth`/`endOfMonth` once per row and (in conjunction
+  // with `parseISO`) added up to noticeable lag while typing the form.
+  const [ref] = useState(() => new Date());
   const monthTotal = useMemo(() => {
-    return tx.data
-      .filter((t) => t.type === type && t.categoryId === categoryId && inMonth(t, new Date()))
-      .reduce((s, t) => s + t.amount, 0);
-  }, [tx.data, type, categoryId]);
+    const { startMs, endMs } = monthBounds(ref);
+    const rows = liftTransactions(tx.data);
+    let s = 0;
+    for (const t of rows) {
+      if (t.type !== type) continue;
+      if (t.categoryId !== categoryId) continue;
+      if (t.dateMs < startMs || t.dateMs > endMs) continue;
+      s += t.amount;
+    }
+    return s;
+  }, [tx.data, type, categoryId, ref]);
 
   const budget = budgets.data.find((b) => b.categoryId === categoryId);
   const projected = monthTotal + amountMinor;

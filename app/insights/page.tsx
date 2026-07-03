@@ -1,6 +1,7 @@
 "use client";
+import { useMemo, useState } from "react";
 import { AlertTriangle, CalendarClock, Repeat, TrendingUp, TrendingDown } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { format, parseISO, subMonths } from "date-fns";
 import { Card } from "@/components/ui/Primitives";
 import { useCurrency } from "@/components/layout/CurrencyProvider";
 import { useBudgets, useTransactions } from "@/hooks/useData";
@@ -9,14 +10,13 @@ import { formatMoney } from "@/lib/money";
 import {
   anomalies,
   averageDailySpendThisMonth,
-  inMonth,
+  liftTransactions,
   pctChange,
   projectedMonthEnd,
   recurringCandidates,
   topCategories,
   totalsFor,
 } from "@/lib/analytics";
-import { subMonths } from "date-fns";
 import { AISummary } from "@/components/insights/AISummary";
 
 export default function InsightsPage() {
@@ -24,23 +24,48 @@ export default function InsightsPage() {
   const tx = useTransactions();
   const budgets = useBudgets();
 
-  const ref = new Date();
-  const lastMonth = subMonths(ref, 1);
-  const thisMonthTx = tx.data.filter((t) => inMonth(t, ref));
-  const lastMonthTx = tx.data.filter((t) => inMonth(t, lastMonth));
-  const totals = totalsFor(thisMonthTx);
-  const lastTotals = totalsFor(lastMonthTx);
+  // Stable ref so all the analytics `useMemo`s can list it in their
+  // deps without busting the cache on every render. (The previous
+  // version called `new Date()` inline on every render, which made
+  // every analytics call re-run from scratch even when tx hadn't
+  // changed.)
+  const [ref] = useState(() => new Date());
+  const [lastMonth] = useState(() => subMonths(ref, 1));
 
-  const top3 = topCategories(tx.data, ref, 5);
-  const anom = anomalies(tx.data).slice(0, 5);
-  const recurring = recurringCandidates(tx.data).slice(0, 5);
-  const avgDaily = averageDailySpendThisMonth(tx.data);
-  const projected = projectedMonthEnd(tx.data);
+  // One lift, O(rows), then all 9 analytics calls walk the lifted
+  // array. Each one is now memoized on `[rows, ref]` (or `[rows]`)
+  // instead of re-running on every parent re-render.
+  const rows = useMemo(() => liftTransactions(tx.data), [tx.data]);
+
+  const thisMonthBounds = useMemo(
+    () => ({ startMs: new Date(ref.getFullYear(), ref.getMonth(), 1).getTime(), endMs: new Date(ref.getFullYear(), ref.getMonth() + 1, 0, 23, 59, 59, 999).getTime() }),
+    [ref]
+  );
+  const lastMonthBounds = useMemo(
+    () => ({ startMs: new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 1).getTime(), endMs: new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, 0, 23, 59, 59, 999).getTime() }),
+    [lastMonth]
+  );
+
+  const thisMonthTx = useMemo(
+    () => rows.filter((t) => t.dateMs >= thisMonthBounds.startMs && t.dateMs <= thisMonthBounds.endMs),
+    [rows, thisMonthBounds]
+  );
+  const lastMonthTx = useMemo(
+    () => rows.filter((t) => t.dateMs >= lastMonthBounds.startMs && t.dateMs <= lastMonthBounds.endMs),
+    [rows, lastMonthBounds]
+  );
+  const totals = useMemo(() => totalsFor(thisMonthTx), [thisMonthTx]);
+  const lastTotals = useMemo(() => totalsFor(lastMonthTx), [lastMonthTx]);
+  const top5 = useMemo(() => topCategories(rows, ref, 5), [rows, ref]);
+  const anom = useMemo(() => anomalies(rows).slice(0, 5), [rows]);
+  const recurring = useMemo(() => recurringCandidates(rows).slice(0, 5), [rows]);
+  const avgDaily = useMemo(() => averageDailySpendThisMonth(rows), [rows]);
+  const projected = useMemo(() => projectedMonthEnd(rows), [rows]);
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-ink">Insights</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Insights</h1>
         <p className="text-sm text-ink-soft">
           Smart, local analysis of your money — plus a friendly AI summary on top.
         </p>
@@ -95,11 +120,11 @@ export default function InsightsPage() {
         </Card>
 
         <Card title="Top categories this month">
-          {top3.length === 0 ? (
+          {top5.length === 0 ? (
             <p className="py-3 text-sm text-ink-soft">No expenses yet.</p>
           ) : (
             <ul className="space-y-3 text-sm">
-              {top3.map((t) => (
+              {top5.map((t) => (
                 <li key={t.category?.id ?? Math.random()} className="flex items-center gap-3">
                   <span
                     className="h-2.5 w-2.5 rounded-sm"

@@ -71,7 +71,7 @@ export default function ProfilePage() {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-semibold text-ink">Profile</h1>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Profile</h1>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-0.5 text-[11px] font-medium text-primary-700 dark:border-border dark:bg-primary-tint dark:text-primary-300">
             <span className="h-1.5 w-1.5 animate-pulse-slow rounded-full bg-primary-500" />
             Loading your profile…

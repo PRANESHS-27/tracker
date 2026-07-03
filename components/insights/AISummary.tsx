@@ -259,7 +259,7 @@ export function AISummary({
                     </span>
                   )}
                 </div>
-                <h3 className="mt-1.5 text-lg font-semibold leading-snug text-ink">
+                <h3 className="font-display mt-1.5 text-xl font-semibold leading-snug tracking-tight text-ink">
                   {loading && !summary ? "Crunching the numbers…" : heroHeadline}
                 </h3>
                 {summary?.takeaway && !loading && (

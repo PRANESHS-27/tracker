@@ -372,6 +372,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }
 
+  // Supabase's auth API returns the same generic "Invalid login credentials"
+  // for almost every wrong-credential case (unknown email, wrong password,
+  // unconfirmed email, locked account). That's accurate but unhelpful for
+  // a login form — the user can't tell whether to fix the email or the
+  // password. Translate the common cases into a friendly line so the form
+  // can surface a single clear message. Specific phrases (from the
+  // supabase-js AuthError messages) win over the generic fallback so we
+  // don't accidentally swallow a real error.
+  function friendlyAuthError(message: string): string {
+    const m = message.toLowerCase();
+    if (m.includes("invalid login") || m.includes("invalid credentials")) {
+      return "Invalid email or password. Please try again.";
+    }
+    if (m.includes("email not confirmed")) {
+      return "Please confirm your email before signing in. Check your inbox for the verification link.";
+    }
+    if (m.includes("user not found")) {
+      return "We couldn't find an account with that email.";
+    }
+    if (m.includes("rate limit") || m.includes("too many requests")) {
+      return "Too many sign-in attempts. Please wait a moment and try again.";
+    }
+    if (m.includes("network") || m.includes("fetch")) {
+      return "Network error. Check your connection and try again.";
+    }
+    return message || "Sign in failed. Please try again.";
+  }
+
   const signIn = useCallback(
     async (email: string, password: string) => {
       try {
@@ -386,7 +414,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           12000,
           "Sign in"
         );
-        if (error) return { ok: false, error: error.message };
+        if (error) {
+          // Supabase returns the same generic "Invalid login credentials"
+          // for both wrong-email and wrong-password (and for unconfirmed
+          // email), which is technically correct but unhelpful. Translate
+          // the common cases into a user-friendly line so the form can
+          // surface it without making the user guess.
+          return { ok: false, error: friendlyAuthError(error.message) };
+        }
         if (data.user) {
           // Kick off profile load in the background — don't block the redirect.
           // The AuthGate will redirect us; the profile just enriches the UI.
@@ -423,7 +458,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           12000,
           "Sign up"
         );
-        if (error) return { ok: false, error: error.message };
+        if (error) {
+          return { ok: false, error: friendlyAuthError(error.message) };
+        }
         // Supabase returns `data.session = null` when email confirmation is
         // required. Treat that as success but flag it so the form can show
         // a "check your email" state instead of redirecting (which would

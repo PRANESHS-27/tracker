@@ -1,10 +1,39 @@
 import "./globals.css";
 import type { Metadata } from "next";
+import { Inter, Fraunces } from "next/font/google";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { CurrencyProvider } from "@/components/layout/CurrencyProvider";
 import { Shell } from "@/components/layout/Shell";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
+
+/* ---------------------------------------------------------------------------
+ * Fonts
+ * ---------------------------------------------------------------------------
+ * Inter — primary UI font, loaded with display swap so we never see a
+ * fallback flash. We pull a single weight range (400-700) and expose the
+ * font as a CSS variable that tailwind.config.ts binds to `font-sans`.
+ *
+ * Fraunces — serif display font used for the dashboard's "big number"
+ * hero, page titles, and the AI Summary headline. Loaded with the same
+ * swap behavior. Bound to `font-display`.
+ *
+ * Both fonts are subset to Latin so the CSS payload stays small. We rely
+ * on `next/font/google`'s automatic self-hosting — no runtime Google
+ * Fonts request, no FOUT.
+ * ---------------------------------------------------------------------------
+ */
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
+  display: "swap",
+});
+const fraunces = Fraunces({
+  subsets: ["latin"],
+  variable: "--font-display",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Mintly — Personal Finance",
@@ -34,7 +63,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // `suppressHydrationWarning` because the pre-paint script may add the
     // `dark` class to <html> before React hydrates. React would otherwise
     // warn that the server-rendered className doesn't match the client one.
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${fraunces.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       </head>

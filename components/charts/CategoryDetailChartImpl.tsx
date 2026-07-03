@@ -83,7 +83,7 @@ export function CategoryDetailChartImpl({
       <div className="grid grid-cols-3 gap-3 pb-4">
         <div className="rounded-xl border border-border bg-primary-tint p-3">
           <p className="text-[10px] uppercase tracking-wide text-ink-soft">This month</p>
-          <p className="mt-0.5 text-lg font-semibold tabular-nums text-ink">
+          <p className="mt-0.5 font-display text-lg font-semibold tabular-nums text-ink">
             {formatMoney(stats.latest, currency, { compact: true })}
           </p>
         </div>
@@ -91,7 +91,7 @@ export function CategoryDetailChartImpl({
           <p className="text-[10px] uppercase tracking-wide text-ink-soft">
             {data.length}-month average
           </p>
-          <p className="mt-0.5 text-lg font-semibold tabular-nums text-ink">
+          <p className="mt-0.5 font-display text-lg font-semibold tabular-nums text-ink">
             {formatMoney(stats.avg, currency, { compact: true })}
           </p>
         </div>
@@ -108,7 +108,7 @@ export function CategoryDetailChartImpl({
           <p className="text-[10px] uppercase tracking-wide text-ink-soft">vs prior</p>
           <p
             className={clsx(
-              "mt-0.5 inline-flex items-center gap-1 text-lg font-semibold tabular-nums",
+              "mt-0.5 inline-flex items-center gap-1 font-display text-lg font-semibold tabular-nums",
               stats.trend === "down" && "text-primary-700 dark:text-primary-300",
               stats.trend === "up" && "text-danger",
               stats.trend === "flat" && "text-ink-soft"
@@ -143,7 +143,13 @@ export function CategoryDetailChartImpl({
               width={56}
             />
             <Tooltip
-              contentStyle={{ borderRadius: 12, borderColor: tooltipBorder, background: tooltipBg }}
+              contentStyle={{
+                borderRadius: 14,
+                borderColor: tooltipBorder,
+                background: tooltipBg,
+                boxShadow: "var(--shadow-card)",
+                fontSize: 12,
+              }}
               cursor={{ fill: cursor }}
               formatter={(value: number) => [
                 formatMoney(value, currency),

@@ -1,13 +1,18 @@
 "use client";
+import { memo } from "react";
 import { format, parseISO } from "date-fns";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Primitives";
-import { getCategory } from "@/lib/categories";
+import { CATEGORY_BY_ID, FALLBACK_CATEGORY_COLOR } from "@/lib/categories";
 import { useCurrency } from "@/components/layout/CurrencyProvider";
 import { formatMoney } from "@/lib/money";
 import type { Transaction } from "@/types";
 
-export function TransactionTable({
+// Memoized so a parent re-render (e.g. dashboard form typing) doesn't
+// re-render every row in a 200-row table. The `data` reference is
+// stable for callers that go through `useTransactions()` + a `useMemo`
+// filter, and the parent page passes a stable `onDelete` via useCallback.
+export const TransactionTable = memo(function TransactionTable({
   data,
   onDelete,
   empty,
@@ -38,7 +43,8 @@ export function TransactionTable({
         </thead>
         <tbody className="divide-y divide-primary-100 dark:divide-border">
           {data.map((t) => {
-            const cat = getCategory(t.categoryId);
+            // O(1) Map lookup, no more `find` per row.
+            const cat = CATEGORY_BY_ID.get(t.categoryId);
             return (
               <tr key={t.id} className="hover:bg-primary-50/40 dark:hover:bg-primary-tint">
                 <td className="px-4 py-3 text-ink-soft">
@@ -47,7 +53,7 @@ export function TransactionTable({
                 <td className="px-4 py-3">
                   <span
                     className="mr-2 inline-block h-2 w-2 rounded-full"
-                    style={{ background: cat?.color ?? "#999" }}
+                    style={{ background: cat?.color ?? FALLBACK_CATEGORY_COLOR }}
                   />
                   {cat?.name ?? t.categoryId}
                 </td>
@@ -77,4 +83,4 @@ export function TransactionTable({
       </table>
     </div>
   );
-}
+});

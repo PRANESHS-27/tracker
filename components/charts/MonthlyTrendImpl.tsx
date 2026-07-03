@@ -53,11 +53,18 @@ export function MonthlyTrendImpl({
             width={60}
           />
           <Tooltip
-            contentStyle={{ borderRadius: 12, borderColor: tooltipBorder, background: tooltipBg }}
+            contentStyle={{
+              borderRadius: 14,
+              borderColor: tooltipBorder,
+              background: tooltipBg,
+              boxShadow: "var(--shadow-card)",
+              fontSize: 12,
+            }}
+            cursor={{ stroke: axis, strokeWidth: 1, strokeDasharray: "3 3" }}
             formatter={(value: number, name) => [formatMoney(value, currency), name]}
           />
-          <Area type="monotone" dataKey="income" stroke="#1F9D55" fill="url(#inc)" strokeWidth={2} />
-          <Area type="monotone" dataKey="expense" stroke="#D24B4B" fill="url(#exp)" strokeWidth={2} />
+          <Area type="monotone" dataKey="income" stroke="#1F9D55" fill="url(#inc)" strokeWidth={2} isAnimationActive={false} />
+          <Area type="monotone" dataKey="expense" stroke="#D24B4B" fill="url(#exp)" strokeWidth={2} isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>

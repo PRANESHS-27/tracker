@@ -4,9 +4,9 @@ import { Save } from "lucide-react";
 import { Card, Input, Label, Button, ProgressBar, Badge } from "@/components/ui/Primitives";
 import { useBudgets, useTransactions } from "@/hooks/useData";
 import { useCurrency } from "@/components/layout/CurrencyProvider";
-import { DEFAULT_CATEGORIES, getCategory } from "@/lib/categories";
+import { DEFAULT_CATEGORIES } from "@/lib/categories";
 import { formatMoney, majorToMinor } from "@/lib/money";
-import { inMonth } from "@/lib/analytics";
+import { liftTransactions, monthBounds } from "@/lib/analytics";
 
 export default function BudgetsPage() {
   const { currency } = useCurrency();
@@ -16,15 +16,36 @@ export default function BudgetsPage() {
 
   const expenseCats = DEFAULT_CATEGORIES.filter((c) => c.type === "expense");
 
+  // Stable "now" anchor so the month bounds + spentByCat are computed
+  // once per tx.data change, not on every render. Same pattern as
+  // dashboard / insights — calling `new Date()` inline was re-doing
+  // the whole per-tx walk on every keystroke in the limit input.
+  const [ref] = useState(() => new Date());
+  const month = useMemo(() => monthBounds(ref), [ref]);
+
   const spentByCat = useMemo(() => {
     const map = new Map<string, number>();
-    for (const t of tx.data) {
+    // Lift once and reuse the pre-parsed `dateMs` for the bound check
+    // — avoids `parseISO` per tx in the loop. The previous version
+    // also called `startOfMonth`/`endOfMonth` on every tx via
+    // `inMonth(t, new Date())`.
+    const rows = liftTransactions(tx.data);
+    const { startMs, endMs } = month;
+    for (const t of rows) {
       if (t.type !== "expense") continue;
-      if (!inMonth(t, new Date())) continue;
+      if (t.dateMs < startMs || t.dateMs > endMs) continue;
       map.set(t.categoryId, (map.get(t.categoryId) ?? 0) + t.amount);
     }
     return map;
-  }, [tx.data]);
+  }, [tx.data, month]);
+
+  // categoryId → Budget lookup built once per budgets change. Replaces
+  // the O(n²) `budgets.data.find` inside `expenseCats.map`.
+  const budgetByCat = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const b of budgets.data) m.set(b.categoryId, b.monthly);
+    return m;
+  }, [budgets.data]);
 
   const totalBudget = budgets.data.reduce((s, b) => s + b.monthly, 0);
   const totalSpent = Array.from(spentByCat.values()).reduce((s, v) => s + v, 0);
@@ -50,50 +71,56 @@ export default function BudgetsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-ink">Budgets</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Budgets</h1>
         <p className="text-sm text-ink-soft">
           Set a monthly limit per category. The bars turn red when you go over.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Card>
-          <p className="text-xs uppercase tracking-wide text-ink-soft">Total budgeted</p>
-          <p className="mt-1 text-2xl font-semibold text-ink">
-            {formatMoney(totalBudget, currency, { compact: true })}
-          </p>
-        </Card>
-        <Card>
-          <p className="text-xs uppercase tracking-wide text-ink-soft">Spent this month</p>
-          <p className="mt-1 text-2xl font-semibold text-danger">
-            {formatMoney(totalSpent, currency, { compact: true })}
-          </p>
-        </Card>
-        <Card>
-          <p className="text-xs uppercase tracking-wide text-ink-soft">Remaining</p>
-          <p
-            className={`mt-1 text-2xl font-semibold ${
-              totalBudget - totalSpent < 0 ? "text-danger" : "text-primary-700"
-            }`}
-          >
-            {formatMoney(totalBudget - totalSpent, currency, { compact: true })}
-          </p>
-        </Card>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 stagger">
+        <div className="animate-enter" style={{ ["--i" as string]: 0 } as React.CSSProperties}>
+          <Card tone="elevated" interactive>
+            <p className="text-xs uppercase tracking-wide text-ink-soft">Total budgeted</p>
+            <p className="font-display mt-1 text-3xl font-semibold tracking-tight tabular-nums text-ink">
+              {formatMoney(totalBudget, currency, { compact: true })}
+            </p>
+          </Card>
+        </div>
+        <div className="animate-enter" style={{ ["--i" as string]: 1 } as React.CSSProperties}>
+          <Card tone="elevated" interactive>
+            <p className="text-xs uppercase tracking-wide text-ink-soft">Spent this month</p>
+            <p className="font-display mt-1 text-3xl font-semibold tracking-tight tabular-nums text-danger">
+              {formatMoney(totalSpent, currency, { compact: true })}
+            </p>
+          </Card>
+        </div>
+        <div className="animate-enter" style={{ ["--i" as string]: 2 } as React.CSSProperties}>
+          <Card tone="elevated" interactive>
+            <p className="text-xs uppercase tracking-wide text-ink-soft">Remaining</p>
+            <p
+              className={`font-display mt-1 text-3xl font-semibold tracking-tight tabular-nums ${
+                totalBudget - totalSpent < 0 ? "text-danger" : "text-primary-700 dark:text-primary-300"
+              }`}
+            >
+              {formatMoney(totalBudget - totalSpent, currency, { compact: true })}
+            </p>
+          </Card>
+        </div>
       </div>
 
-      <Card title="Category budgets">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {expenseCats.map((c) => {
-            const budget = budgets.data.find((b) => b.categoryId === c.id);
+      <Card title="Category budgets" className="animate-enter">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 stagger">
+          {expenseCats.map((c, i) => {
+            const budgeted = budgetByCat.get(c.id) ?? 0;
             const spent = spentByCat.get(c.id) ?? 0;
-            const budgeted = budget?.monthly ?? 0;
             const pct = budgeted > 0 ? (spent / budgeted) * 100 : 0;
             const remaining = budgeted - spent;
-            const draftVal = draft[c.id] ?? (budget ? (budgeted / 100).toString() : "");
+            const draftVal = draft[c.id] ?? (budgeted > 0 ? (budgeted / 100).toString() : "");
             return (
               <div
                 key={c.id}
-                className="rounded-2xl border border-primary-100 bg-surface p-4 dark:border-border"
+                className="animate-enter rounded-2xl border border-border bg-surface p-4 shadow-card transition-shadow duration-300 ease-out-expo hover:shadow-card-hover"
+                style={{ ["--i" as string]: i } as React.CSSProperties}
               >
                 <div className="flex items-center gap-3">
                   <span
@@ -142,13 +169,9 @@ export default function BudgetsPage() {
                   <Button
                     onClick={() => save(c.id)}
                     size="sm"
-                    disabled={savingId === c.id}
+                    loading={savingId === c.id}
                   >
-                    {savingId === c.id ? (
-                      <span className="h-4 w-4 animate-spin-slow rounded-full border-2 border-primary-300 border-t-primary-700" />
-                    ) : (
-                      <Save className="h-4 w-4" />
-                    )}
+                    <Save className="h-4 w-4" />
                     {savingId === c.id ? "Saving…" : "Save"}
                   </Button>
                 </div>

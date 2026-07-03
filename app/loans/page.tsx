@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
 import { Check, Landmark, Plus, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { Badge, Button, Card, Input, Label, Select } from "@/components/ui/Primitives";
+import { Modal } from "@/components/ui/Modal";
 import { useCurrency } from "@/components/layout/CurrencyProvider";
 import { useLoans, useTransactions } from "@/hooks/useData";
 import { formatMoney, majorToMinor, minorToMajor } from "@/lib/money";
@@ -61,52 +62,66 @@ export default function LoansPage() {
     [loans.data, selectedId]
   );
 
+  // Pre-compute `loanSummary(l)` once per loan. The list re-renders
+  // every time the user types in the form (parent state changes), so
+  // recomputing the summary inside the map was an avoidable per-render
+  // cost. The tuple is stable across renders as long as `loans.data`
+  // is stable.
+  const loanSummaries = useMemo(
+    () => loans.data.map((l) => ({ loan: l, summary: loanSummary(l) })),
+    [loans.data]
+  );
+
   const summary = useMemo(() => (selected ? loanSummary(selected) : null), [selected]);
   const rows = useMemo(() => (selected ? buildAmortization(selected) : []), [selected]);
 
   // Paid-month state is derived from the transactions store. This means
   // deleting a linked transaction from /transactions will appear here as
-  // "unpaid" — the loan page always reflects the latest truth. We use a
-  // Set for O(1) lookup inside the schedule list render.
+  // "unpaid" — the loan page always reflects the latest truth.
+  //
+  // One pass over the tx list, two outputs: the set of paid month-indices
+  // (for the X / Y display + the "is this row paid" check in the
+  // schedule) and a `Map<monthIndex, actualAmount>` (for the "you paid
+  // ₹X extra" hint on each paid row). The previous implementation did
+  // two full walks (paidSet + paidSum) and the schedule render then did
+  // ANOTHER full walk per row via `tx.data.find`. Now all three are
+  // O(rows) total + O(1) per row at render time.
   //
   // The filter is intentionally tight: a row only counts as "paid" if it
   // matches the SELECTED loan, has a numeric `loanMonthIndex`, AND that
   // index is inside the loan's tenure window. This blocks a subtle bug
   // where leftover transactions from before the feature existed (or
   // transactions whose loanId was orphaned) would otherwise flood the
-  // schedule with phantom "paid" rows. It also keeps the counter
-  // honest — out-of-range indices can't inflate the X / Y display.
-  const paidSet = useMemo(() => {
-    if (!selected) return new Set<number>();
+  // schedule with phantom "paid" rows.
+  const { paidSet, paidByMonth } = useMemo(() => {
     const set = new Set<number>();
+    const byMonth = new Map<number, number>();
+    if (!selected) return { paidSet: set, paidByMonth: byMonth };
     for (const t of tx.data) {
       if (t.loanId !== selected.id) continue;
       if (t.loanMonthIndex == null) continue;
       const m = t.loanMonthIndex;
       if (!Number.isFinite(m) || m < 1 || m > selected.tenureMonths) continue;
       set.add(m);
+      byMonth.set(m, (byMonth.get(m) ?? 0) + t.amount);
     }
-    return set;
+    return { paidSet: set, paidByMonth: byMonth };
   }, [selected, tx.data]);
 
   // Sum of the actual transaction amounts for paid months — NOT the
   // schedule's `r.payment`. The user can pay more or less than the EMI
   // (e.g. a partial payment, or a lump-sum catch-up after a tight month),
   // and the "Remaining" should reflect the real cash that's left to pay.
-  // Same tight filter as paidSet so the math can't be inflated by stray
-  // transactions.
+  // Summed from the per-month map so the per-row lookups we already did
+  // are the only work; the previous version re-walked the entire tx list
+  // a second time.
   const paidSum = useMemo(() => {
-    if (!selected) return 0;
     let sum = 0;
-    for (const t of tx.data) {
-      if (t.loanId !== selected.id) continue;
-      if (t.loanMonthIndex == null) continue;
-      const m = t.loanMonthIndex;
-      if (!Number.isFinite(m) || m < 1 || m > selected.tenureMonths) continue;
-      sum += t.amount;
-    }
+    paidByMonth.forEach((v) => {
+      sum += v;
+    });
     return sum;
-  }, [selected, tx.data]);
+  }, [paidByMonth]);
 
   const remainingBalance = useMemo(() => {
     if (!selected) return 0;
@@ -185,7 +200,7 @@ export default function LoansPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-ink">Loans</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Loans</h1>
         <p className="text-sm text-ink-soft">
           Track EMIs, see payoff dates, and explore what extra payments can save you.
         </p>
@@ -247,12 +262,8 @@ export default function LoansPage() {
                 <span className="ml-1 text-xs font-normal text-ink-soft">/ month</span>
               </p>
             </div>
-            <Button onClick={add} className="w-full" disabled={adding}>
-              {adding ? (
-                <span className="h-4 w-4 animate-spin-slow rounded-full border-2 border-white/40 border-t-white" />
-              ) : (
-                <Plus className="h-4 w-4" />
-              )}
+            <Button onClick={add} className="w-full" loading={adding}>
+              <Plus className="h-4 w-4" />
               {adding ? "Adding…" : "Add loan"}
             </Button>
           </div>
@@ -265,8 +276,7 @@ export default function LoansPage() {
             </p>
           ) : (
             <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {loans.data.map((l) => {
-                const s = loanSummary(l);
+              {loanSummaries.map(({ loan: l, summary: s }) => {
                 const isActive = (selected?.id ?? loans.data[0]?.id) === l.id;
                 return (
                   <li key={l.id}>
@@ -301,51 +311,32 @@ export default function LoansPage() {
 
       {selected && summary && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Card>
-              <p className="text-xs uppercase tracking-wide text-ink-soft">Monthly EMI</p>
-              <p className="mt-1 text-2xl font-semibold text-ink">
-                {formatMoney(summary.emi, currency, { compact: true })}
-              </p>
-            </Card>
-            <Card>
-              <p className="text-xs uppercase tracking-wide text-ink-soft">Total interest</p>
-              <p className="mt-1 text-2xl font-semibold text-danger">
-                {formatMoney(summary.totalInterest, currency, { compact: true })}
-              </p>
-            </Card>
-            <Card>
-              <p className="text-xs uppercase tracking-wide text-ink-soft">Total payment</p>
-              <p className="mt-1 text-2xl font-semibold text-ink">
-                {formatMoney(summary.totalPayment, currency, { compact: true })}
-              </p>
-            </Card>
-            <Card>
-              <p className="text-xs uppercase tracking-wide text-ink-soft">Payoff</p>
-              <p className="mt-1 text-2xl font-semibold text-primary-700">
-                {format(parseISO(summary.payoffDate + "-01"), "MMM yyyy")}
-              </p>
-              <p className="text-xs text-ink-soft">{summary.monthsToPayoff} months</p>
-            </Card>
-            <Card>
-              <p className="text-xs uppercase tracking-wide text-ink-soft">Paid</p>
-              <p className="mt-1 text-2xl font-semibold text-primary-700">
-                {paidSet.size} / {selected.tenureMonths}
-              </p>
-              <p className="text-xs text-ink-soft">months</p>
-            </Card>
-            <Card>
-              <p className="text-xs uppercase tracking-wide text-ink-soft">Remaining</p>
-              <p className="mt-1 text-2xl font-semibold text-ink tabular-nums">
-                {formatMoney(remainingBalance, currency, { compact: true })}
-              </p>
-              <p className="text-xs text-ink-soft">
-                of {formatMoney(selected.principal, currency, { compact: true })}
-              </p>
-            </Card>
+          <div className="grid grid-cols-2 gap-3 stagger sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              { label: "Monthly EMI", value: formatMoney(summary.emi, currency, { compact: true }), tone: "text-ink" },
+              { label: "Total interest", value: formatMoney(summary.totalInterest, currency, { compact: true }), tone: "text-danger" },
+              { label: "Total payment", value: formatMoney(summary.totalPayment, currency, { compact: true }), tone: "text-ink" },
+              { label: "Payoff", value: format(parseISO(summary.payoffDate + "-01"), "MMM yyyy"), hint: `${summary.monthsToPayoff} months`, tone: "text-primary-700 dark:text-primary-300" },
+              { label: "Paid", value: `${paidSet.size} / ${selected.tenureMonths}`, hint: "months", tone: "text-primary-700 dark:text-primary-300" },
+              { label: "Remaining", value: formatMoney(remainingBalance, currency, { compact: true }), hint: `of ${formatMoney(selected.principal, currency, { compact: true })}`, tone: "text-ink tabular-nums" },
+            ].map((k, i) => (
+              <div
+                key={k.label}
+                className="animate-enter"
+                style={{ ["--i" as string]: i } as React.CSSProperties}
+              >
+                <Card tone="elevated" interactive>
+                  <p className="text-xs uppercase tracking-wide text-ink-soft">{k.label}</p>
+                  <p className={`font-display mt-1 text-3xl font-semibold tracking-tight ${k.tone}`}>
+                    {k.value}
+                  </p>
+                  {k.hint && <p className="mt-1 text-xs text-ink-soft">{k.hint}</p>}
+                </Card>
+              </div>
+            ))}
           </div>
 
-          <Card title={`Amortization — ${selected.name}`}>
+          <Card title={`Amortization — ${selected.name}`} className="animate-enter" tone="elevated">
             <LoanAmortizationChart rows={rows} />
             <div className="mt-4 max-h-72 overflow-y-auto rounded-xl border border-primary-100">
               <table className="w-full text-xs">
@@ -411,28 +402,23 @@ export default function LoansPage() {
               transaction will reflect the real amount, and the &ldquo;Remaining&rdquo; balance
               updates instantly.
             </p>
-            <ul className="max-h-[28rem] overflow-y-auto divide-y divide-primary-100 rounded-xl border border-primary-100">
-              {rows.map((r) => {
+            <ul className="max-h-[28rem] overflow-y-auto divide-y divide-border rounded-xl border border-border">
+              {rows.map((r, i) => {
                 const isPaid = paidSet.has(r.monthIndex);
-                // Find the actual paid amount (may differ from the schedule
-                // EMI if the user paid extra or partial). Shown as a hint
-                // on the Paid button so they can see what they actually paid.
-                // Same `loanId + valid monthIndex` filter as paidSet so we
-                // never pick up an orphaned row from a previous loan.
-                const actualPaid = isPaid
-                  ? tx.data.find(
-                      (t) =>
-                        t.loanId === selected.id &&
-                        t.loanMonthIndex === r.monthIndex
-                    )
-                  : null;
+                // The actual paid amount (may differ from the schedule
+                // EMI if the user paid extra or partial). Shown as a
+                // hint on the Paid button so they can see what they
+                // actually paid. Reads from the per-month map built
+                // above — O(1) per row, no more per-row tx scan.
+                const actualPaidAmount = isPaid ? paidByMonth.get(r.monthIndex) ?? 0 : 0;
                 return (
                   <li
                     key={r.monthIndex}
                     className={clsx(
-                      "flex items-center gap-3 px-3 py-2 text-sm transition",
-                      isPaid ? "bg-primary-50/60 dark:bg-primary-tint" : "hover:bg-primary-50/30 dark:hover:bg-primary-tint"
+                      "flex items-center gap-3 px-3 py-2 text-sm transition press animate-enter",
+                      isPaid ? "bg-primary-tint" : "hover:bg-primary-tint/60"
                     )}
+                    style={{ ["--i" as string]: i } as React.CSSProperties}
                   >
                     <span
                       className={clsx(
@@ -458,12 +444,11 @@ export default function LoansPage() {
                       {isPaid ? (
                         <div className="flex flex-col items-end gap-0.5">
                           <Badge tone="success">Paid</Badge>
-                          {actualPaid &&
-                            actualPaid.amount !== r.payment && (
-                              <span className="text-[10px] text-ink-soft tabular-nums">
-                                {formatMoney(actualPaid.amount, currency, { compact: true })}
-                              </span>
-                            )}
+                          {actualPaidAmount !== r.payment && (
+                            <span className="text-[10px] text-ink-soft tabular-nums">
+                              {formatMoney(actualPaidAmount, currency, { compact: true })}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -592,127 +577,101 @@ function MarkPaidModal({
   error: string | null;
   busy: boolean;
 }) {
-  // Esc closes the modal — standard a11y expectation. We don't trap focus
-  // formally, but the input is the first/only tabbable thing after the
-  // buttons, so a quick Tab+Enter from the input confirms.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
+  // Esc closes the modal — handled by the shared <Modal> primitive.
   const major = Number(amount);
   const valid = isFinite(major) && major > 0;
   const extraMajor = valid ? Math.max(0, major - minorToMajor(emiMinor, currency)) : 0;
   const isPartial = valid && major < minorToMajor(emiMinor, currency);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="mark-paid-title"
-      onClick={onCancel}
-    >
-      <div
-        className="w-full max-w-sm rounded-2xl bg-surface p-5 shadow-soft"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between">
-          <div>
-            <h2
-              id="mark-paid-title"
-              className="text-base font-semibold text-ink"
-            >
-              Mark EMI #{monthIndex} as paid
-            </h2>
-            <p className="mt-1 text-xs text-ink-soft">
-              Scheduled EMI: <span className="font-medium text-ink">{formatMoney(emiMinor, currency)}</span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="Close"
-            className="rounded-lg p-1 text-ink-soft hover:bg-primary-50 hover:text-ink dark:hover:bg-primary-tint"
+    <Modal open onClose={onCancel} labelledBy="mark-paid-title" className="max-w-sm">
+      <div className="flex items-start justify-between">
+        <div>
+          <h2
+            id="mark-paid-title"
+            className="font-display text-lg font-semibold tracking-tight text-ink"
           >
-            <X className="h-4 w-4" />
-          </button>
+            Mark EMI #{monthIndex} as paid
+          </h2>
+          <p className="mt-1 text-xs text-ink-soft">
+            Scheduled EMI: <span className="font-medium text-ink">{formatMoney(emiMinor, currency)}</span>
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="Close"
+          className="rounded-lg p-1 text-ink-soft transition-colors duration-200 hover:bg-primary-tint hover:text-ink"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="mt-4 space-y-3">
-          <div>
-            <Label htmlFor="mp-amount">Amount paid</Label>
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft">
-                {currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "£"}
-              </span>
-              <Input
-                id="mp-amount"
-                type="number"
-                step="0.01"
-                min="0"
-                value={amount}
-                onChange={(e) => onAmountChange(e.target.value)}
-                className="pl-7"
-                autoFocus
-                required
-              />
-            </div>
-            {valid && extraMajor > 0 && (
-              <p className="mt-1 text-xs text-primary-700">
-                + {formatMoney(majorToMinor(extraMajor, currency), currency)} extra
-                (will shorten your loan)
-              </p>
-            )}
-            {isPartial && (
-              <p className="mt-1 text-xs text-warning">
-                Partial payment — this month will still be marked paid.
-              </p>
-            )}
-          </div>
-          <div>
-            <Label htmlFor="mp-date">Payment date</Label>
+      <div className="mt-4 space-y-3">
+        <div>
+          <Label htmlFor="mp-amount" required>Amount paid</Label>
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft">
+              {currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "£"}
+            </span>
             <Input
-              id="mp-date"
-              type="date"
-              value={date}
-              onChange={(e) => onDateChange(e.target.value)}
+              id="mp-amount"
+              type="number"
+              step="0.01"
+              min="0"
+              value={amount}
+              onChange={(e) => onAmountChange(e.target.value)}
+              className="pl-7"
+              required
             />
           </div>
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 rounded-xl border border-danger/30 bg-danger/5 p-3 text-xs text-danger"
-          >
-            <p className="font-semibold">Could not save payment</p>
-            <p className="mt-1 text-danger/90">{error}</p>
-            <p className="mt-2 text-ink-soft">
-              If you see &ldquo;column does not exist&rdquo;, the
-              <code className="mx-1 rounded bg-danger/10 px-1 py-0.5 font-mono text-[10px]">supabase/migration-emi-tracking.sql</code>
-              migration hasn&apos;t been applied yet. Run it in the Supabase SQL Editor and try again.
+          {valid && extraMajor > 0 && (
+            <p className="mt-1 text-xs text-primary-700 dark:text-primary-300">
+              + {formatMoney(majorToMinor(extraMajor, currency), currency)} extra
+              (will shorten your loan)
             </p>
-          </div>
-        )}
-
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <Button onClick={onConfirm} disabled={!valid || busy}>
-            {busy ? (
-              <span className="h-4 w-4 animate-spin-slow rounded-full border-2 border-white/40 border-t-white" />
-            ) : (
-              <Check className="h-4 w-4" />
-            )}
-            {busy ? "Saving…" : "Confirm payment"}
-          </Button>
+          )}
+          {isPartial && (
+            <p className="mt-1 text-xs text-warning">
+              Partial payment — this month will still be marked paid.
+            </p>
+          )}
+        </div>
+        <div>
+          <Label htmlFor="mp-date">Payment date</Label>
+          <Input
+            id="mp-date"
+            type="date"
+            value={date}
+            onChange={(e) => onDateChange(e.target.value)}
+          />
         </div>
       </div>
-    </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-danger/30 bg-danger-tint p-3 text-xs text-danger animate-slide-down"
+        >
+          <p className="font-semibold">Could not save payment</p>
+          <p className="mt-1 text-danger/90">{error}</p>
+          <p className="mt-2 text-ink-soft">
+            If you see &ldquo;column does not exist&rdquo;, the
+            <code className="mx-1 rounded bg-danger/10 px-1 py-0.5 font-mono text-[10px]">supabase/migration-emi-tracking.sql</code>
+            migration hasn&apos;t been applied yet. Run it in the Supabase SQL Editor and try again.
+          </p>
+        </div>
+      )}
+
+      <div className="mt-5 flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button onClick={onConfirm} loading={busy} disabled={!valid}>
+          <Check className="h-4 w-4" />
+          {busy ? "Saving…" : "Confirm payment"}
+        </Button>
+      </div>
+    </Modal>
   );
 }

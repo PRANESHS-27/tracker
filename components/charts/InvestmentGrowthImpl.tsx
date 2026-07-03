@@ -52,13 +52,20 @@ export function InvestmentGrowthImpl({
             width={60}
           />
           <Tooltip
-            contentStyle={{ borderRadius: 12, borderColor: tooltipBorder, background: tooltipBg }}
+            contentStyle={{
+              borderRadius: 14,
+              borderColor: tooltipBorder,
+              background: tooltipBg,
+              boxShadow: "var(--shadow-card)",
+              fontSize: 12,
+            }}
+            cursor={{ stroke: axis, strokeWidth: 1, strokeDasharray: "3 3" }}
             formatter={(value: number, name) => [formatMoney(value, currency), name]}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} />
-          <Area type="monotone" dataKey="invested" stroke="#4B5A50" fill="url(#inv)" name="Invested" />
-          <Area type="monotone" dataKey="value" stroke="#1F9D55" fill="url(#val)" name="Future value" strokeWidth={2} />
-          <Line type="monotone" dataKey="realValue" stroke="#16823F" strokeDasharray="4 3" dot={false} name="Real value (inflation-adjusted)" />
+          <Area type="monotone" dataKey="invested" stroke="#4B5A50" fill="url(#inv)" name="Invested" isAnimationActive={false} />
+          <Area type="monotone" dataKey="value" stroke="#1F9D55" fill="url(#val)" name="Future value" strokeWidth={2} isAnimationActive={false} />
+          <Line type="monotone" dataKey="realValue" stroke="#16823F" strokeDasharray="4 3" dot={false} name="Real value (inflation-adjusted)" isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>

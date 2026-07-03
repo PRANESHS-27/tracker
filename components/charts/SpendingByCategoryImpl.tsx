@@ -40,13 +40,20 @@ export function SpendingByCategoryImpl({
             outerRadius={90}
             stroke={sliceStroke}
             strokeWidth={2}
+            isAnimationActive={false}
           >
             {data.map((d) => (
               <Cell key={d.categoryId} fill={d.color} />
             ))}
           </Pie>
           <Tooltip
-            contentStyle={{ borderRadius: 12, borderColor: tooltipBorder, background: tooltipBg }}
+            contentStyle={{
+              borderRadius: 14,
+              borderColor: tooltipBorder,
+              background: tooltipBg,
+              boxShadow: "var(--shadow-card)",
+              fontSize: 12,
+            }}
             formatter={(value: number) => formatMoney(value, currency)}
           />
         </PieChart>

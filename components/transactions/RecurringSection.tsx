@@ -153,8 +153,9 @@ export function RecurringSection() {
 
   return (
     <Card
+      tone="elevated"
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex items-center gap-2 font-display tracking-tight">
           <Repeat className="h-4 w-4 text-primary-600" />
           Recurring rules
         </span>
@@ -349,7 +350,7 @@ export function RecurringSection() {
           rent, or subscription every month.
         </div>
       ) : (
-        <ul className="divide-y divide-primary-100">
+        <ul className="divide-y divide-primary-100 stagger">
           {rules.data.map((r) => {
             const cat = getCategory(r.categoryId);
             const next = nextOccurrence(
@@ -360,7 +361,8 @@ export function RecurringSection() {
             return (
               <li
                 key={r.id}
-                className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                className="animate-enter flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                style={{ ["--i" as string]: 0 } as React.CSSProperties}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">

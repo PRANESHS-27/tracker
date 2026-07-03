@@ -39,6 +39,17 @@ export default function InvestmentsPage() {
   const previewSummary = useMemo(() => planSummary(preview), [preview]);
   const previewProjection = useMemo(() => investmentProjection(preview), [preview]);
 
+  // Pre-compute summary + projection per saved plan once per
+  // `inv.data` change. The list re-renders on every form keystroke
+  // (parent state), so the previous in-render `.map` was recomputing
+  // every plan's compound growth curve on each typed character. With
+  // a stable reference cached here, only the live preview re-renders
+  // while typing, and the saved list is O(plans) once.
+  const planViews = useMemo(
+    () => inv.data.map((p) => ({ plan: p, summary: planSummary(p), projection: investmentProjection(p) })),
+    [inv.data]
+  );
+
   const [adding, setAdding] = useState(false);
 
   const add = () => {
@@ -69,14 +80,14 @@ export default function InvestmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-ink">Investments</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Investments</h1>
         <p className="text-sm text-ink-soft">
           Project SIPs and lump sums with compound growth and inflation.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card title="New plan" className="lg:col-span-1">
+        <Card title="New plan" className="lg:col-span-1 animate-enter" tone="elevated">
           <div className="space-y-3">
             <div>
               <Label htmlFor="imode">Mode</Label>
@@ -152,43 +163,32 @@ export default function InvestmentsPage() {
                 onChange={(e) => setInflation(e.target.value)}
               />
             </div>
-            <Button onClick={add} className="w-full" disabled={adding}>
-              {adding ? (
-                <span className="h-4 w-4 animate-spin-slow rounded-full border-2 border-white/40 border-t-white" />
-              ) : (
-                <Plus className="h-4 w-4" />
-              )}
+            <Button onClick={add} className="w-full" loading={adding}>
+              <Plus className="h-4 w-4" />
               {adding ? "Saving…" : "Save plan"}
             </Button>
           </div>
         </Card>
 
-        <Card title="Live projection" className="lg:col-span-2">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl border border-primary-100 bg-primary-50/40 p-3 dark:border-border dark:bg-primary-tint">
-              <p className="text-xs text-ink-soft">Final value</p>
-              <p className="text-lg font-semibold text-primary-700">
-                {formatMoney(previewSummary.finalValue, currency, { compact: true })}
-              </p>
-            </div>
-            <div className="rounded-xl border border-primary-100 bg-primary-50/40 p-3 dark:border-border dark:bg-primary-tint">
-              <p className="text-xs text-ink-soft">Invested</p>
-              <p className="text-lg font-semibold text-ink">
-                {formatMoney(previewSummary.invested, currency, { compact: true })}
-              </p>
-            </div>
-            <div className="rounded-xl border border-primary-100 bg-primary-50/40 p-3 dark:border-border dark:bg-primary-tint">
-              <p className="text-xs text-ink-soft">Gains</p>
-              <p className="text-lg font-semibold text-primary-700">
-                {formatMoney(previewSummary.gains, currency, { compact: true })}
-              </p>
-            </div>
-            <div className="rounded-xl border border-primary-100 bg-primary-50/40 p-3 dark:border-border dark:bg-primary-tint">
-              <p className="text-xs text-ink-soft">Real value</p>
-              <p className="text-lg font-semibold text-ink">
-                {formatMoney(previewSummary.realValue, currency, { compact: true })}
-              </p>
-            </div>
+        <Card title="Live projection" className="lg:col-span-2 animate-enter" tone="elevated">
+          <div className="grid grid-cols-2 gap-3 stagger sm:grid-cols-4">
+            {[
+              { label: "Final value", value: previewSummary.finalValue, tone: "text-primary-700 dark:text-primary-300" },
+              { label: "Invested", value: previewSummary.invested, tone: "text-ink" },
+              { label: "Gains", value: previewSummary.gains, tone: "text-primary-700 dark:text-primary-300" },
+              { label: "Real value", value: previewSummary.realValue, tone: "text-ink" },
+            ].map((k, i) => (
+              <div
+                key={k.label}
+                className="animate-enter rounded-xl border border-border bg-bg-soft p-3 shadow-card"
+                style={{ ["--i" as string]: i } as React.CSSProperties}
+              >
+                <p className="text-xs text-ink-soft">{k.label}</p>
+                <p className={`font-display mt-1 text-2xl font-semibold tracking-tight tabular-nums ${k.tone}`}>
+                  {formatMoney(k.value, currency, { compact: true })}
+                </p>
+              </div>
+            ))}
           </div>
           <div className="mt-4">
             <InvestmentGrowth data={previewProjection} />
@@ -196,20 +196,19 @@ export default function InvestmentsPage() {
         </Card>
       </div>
 
-      <Card title="Saved plans">
+      <Card title="Saved plans" className="animate-enter">
         {inv.data.length === 0 ? (
           <p className="py-6 text-center text-sm text-ink-soft">
             No plans saved yet. Use the form above to create one.
           </p>
         ) : (
-          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {inv.data.map((p) => {
-              const s = planSummary(p);
-              const proj = investmentProjection(p);
+          <ul className="grid grid-cols-1 gap-3 stagger md:grid-cols-2">
+            {planViews.map(({ plan: p, summary: s, projection: proj }, i) => {
               return (
                 <li
                   key={p.id}
-                  className="rounded-2xl border border-primary-100 bg-surface p-4 dark:border-border"
+                  className="animate-enter rounded-2xl border border-border bg-surface p-4 shadow-card transition-shadow duration-300 ease-out-expo hover:shadow-card-hover"
+                  style={{ ["--i" as string]: i } as React.CSSProperties}
                 >
                   <div className="flex items-center gap-3">
                     <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-tint dark:text-primary-300">

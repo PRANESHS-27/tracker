@@ -115,10 +115,14 @@ export default function TransactionsPage() {
   // human-readable name, not the id; everything else uses its raw value.
   const catName = (id: string) => getCategory(id)?.name ?? id;
 
+  // Stable callback so the memoized <TransactionTable> doesn't see a
+  // new `onDelete` reference on every render and skip its cache.
+  const onDeleteTx = useCallback((id: string) => tx.remove(id), [tx]);
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-ink">Transactions</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Transactions</h1>
         <p className="text-sm text-ink-soft">Search, filter, and review every entry.</p>
       </div>
 
@@ -126,7 +130,7 @@ export default function TransactionsPage() {
         <Card className="lg:col-span-1">
           <TransactionForm />
         </Card>
-        <Card className="lg:col-span-2" title="Filters & totals">
+        <Card className="lg:col-span-2" title="Filters & totals" tone="elevated">
           {/* Row 1: free-text + type/category. On mobile these wrap. */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="relative">
@@ -241,21 +245,21 @@ export default function TransactionsPage() {
               </Select>
             </div>
             <div className="ml-auto grid flex-1 grid-cols-3 gap-2 text-sm sm:max-w-md">
-              <div className="rounded-xl border border-border bg-primary-tint p-3">
+              <div className="rounded-xl border border-border bg-primary-tint p-3 animate-enter" style={{ animationDelay: "0ms" }}>
                 <p className="text-xs text-ink-soft">Income</p>
-                <p className="font-semibold tabular-nums text-primary-700 dark:text-primary-300">
+                <p className="font-display text-base font-semibold tabular-nums text-primary-700 dark:text-primary-300">
                   {formatMoney(totals.inc, currency, { compact: true })}
                 </p>
               </div>
-              <div className="rounded-xl border border-border bg-danger-tint p-3">
+              <div className="rounded-xl border border-border bg-danger-tint p-3 animate-enter" style={{ animationDelay: "60ms" }}>
                 <p className="text-xs text-ink-soft">Spending</p>
-                <p className="font-semibold tabular-nums text-danger">
+                <p className="font-display text-base font-semibold tabular-nums text-danger">
                   {formatMoney(totals.exp, currency, { compact: true })}
                 </p>
               </div>
-              <div className="rounded-xl border border-border bg-bg-soft p-3">
+              <div className="rounded-xl border border-border bg-bg-soft p-3 animate-enter" style={{ animationDelay: "120ms" }}>
                 <p className="text-xs text-ink-soft">Net</p>
-                <p className="font-semibold tabular-nums text-ink">
+                <p className="font-display text-base font-semibold tabular-nums text-ink">
                   {formatMoney(totals.net, currency, { compact: true })}
                 </p>
               </div>
@@ -336,7 +340,11 @@ export default function TransactionsPage() {
       </div>
 
       <Card
-        title={`${filtered.length} transaction${filtered.length === 1 ? "" : "s"}`}
+        title={
+          <span className="font-display tracking-tight">
+            {filtered.length} transaction{filtered.length === 1 ? "" : "s"}
+          </span>
+        }
         action={
           <div className="flex items-center gap-2">
             {activeCount > 0 && (
@@ -355,7 +363,7 @@ export default function TransactionsPage() {
           </div>
         }
       >
-        <TransactionTable data={filtered} onDelete={(id) => tx.remove(id)} />
+        <TransactionTable data={filtered} onDelete={onDeleteTx} />
       </Card>
 
       <RecurringSection />

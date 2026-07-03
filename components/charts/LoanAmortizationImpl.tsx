@@ -77,7 +77,14 @@ export function LoanAmortizationChartImpl({
             width={60}
           />
           <Tooltip
-            contentStyle={{ borderRadius: 12, borderColor: tooltipBorder, background: tooltipBg }}
+            contentStyle={{
+              borderRadius: 14,
+              borderColor: tooltipBorder,
+              background: tooltipBg,
+              boxShadow: "var(--shadow-card)",
+              fontSize: 12,
+            }}
+            cursor={{ stroke: axis, strokeWidth: 1, strokeDasharray: "3 3" }}
             formatter={(value: number, name: string) => [
               formatMoney(value, currency),
               name,

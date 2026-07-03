@@ -13,6 +13,11 @@
  *
  * The primary green palette is intentionally NOT tokenized — the same
  * shade works on both light and dark surfaces.
+ *
+ * Two new editorial accents live here too: amber (used for the "watch"
+ * vibe and empty-state glows) and plum (used for the AI Summary "good
+ * vibe" gradient and onboarding hints). Both have paired `-tint`
+ * variants for soft backgrounds.
  * ---------------------------------------------------------------------------
  */
 :root {
@@ -32,6 +37,16 @@
   --scrollbar-thumb-hover: #6fcb89;
   --selection-bg: #cdeed7;
   --selection-fg: #0b4a23;
+  /* Editorial accents — light mode values */
+  --accent-amber: #F0B429;
+  --accent-amber-tint: rgba(240, 180, 41, 0.12);
+  --accent-plum: #7A5BD9;
+  --accent-plum-tint: rgba(122, 91, 217, 0.10);
+  /* Layered, soft shadow used on the default Card surface. The double
+   * stop gives the card a slight lift off the background without
+   * feeling heavy. */
+  --shadow-card: 0 1px 2px rgba(15, 31, 18, 0.04), 0 4px 16px -4px rgba(15, 31, 18, 0.06);
+  --shadow-card-hover: 0 2px 4px rgba(15, 31, 18, 0.04), 0 16px 32px -8px rgba(15, 31, 18, 0.14);
   /* Chart text/grid — read by recharts via prop forwarding from the
    * theme-aware `*Impl` chart components. */
   --chart-axis: #4b5a50;
@@ -42,7 +57,7 @@
 
 .dark {
   color-scheme: dark;
-  --bg: #0b120e;          /* deep ink, near-black with a green tint */
+  --bg: #0e1410;          /* deep ink with a slight green undertone (warmer) */
   --surface: #11181f;     /* card / topbar bg */
   --surface-2: #18221b;   /* subtle alt surface (e.g. bg-soft) */
   --ink: #e7efe8;         /* primary text */
@@ -57,6 +72,12 @@
   --scrollbar-thumb-hover: #3fb46a;
   --selection-bg: #1f2a25;
   --selection-fg: #e7efe8;
+  /* Dark-mode accents — slightly higher alpha so they read against
+   * the deeper surface. */
+  --accent-amber: #F5C04A;
+  --accent-amber-tint: rgba(245, 192, 74, 0.16);
+  --accent-plum: #9D85E8;
+  --accent-plum-tint: rgba(157, 133, 232, 0.18);
   --chart-axis: #9aaaa1;
   --chart-grid: #1f2a25;
   --chart-tooltip-bg: #11181f;
@@ -71,6 +92,20 @@ body {
   /* Subtle cross-fade when the theme flips. Cheap on the body, doesn't
    * trigger on every child re-paint. */
   transition: background-color 200ms ease, color 200ms ease;
+  /* Inter stylistic alternates — `ss01` is the single-storey `a` and
+   * `cv11` is the open `f`/`t`. Both make the UI feel more designed
+   * than the default `sans-serif` fallback. */
+  font-feature-settings: "ss01", "cv11", "tnum";
+}
+
+/* Display headings get slightly tighter tracking for that "considered
+ * editorial" feel — paired with `font-display` (Fraunces) for hero
+ * numbers and page titles. */
+h1, h2 {
+  letter-spacing: -0.02em;
+}
+h3, h4 {
+  letter-spacing: -0.01em;
 }
 
 /* Subtle scrollbar — thumb color follows the theme. */
@@ -124,19 +159,68 @@ body {
     background-size: 22px 22px;
   }
 
-  /* Card hover lift */
+  /* Card hover lift — used by Card's `interactive` tone. The
+   * translateY + shadow combo is what gives the page its "alive"
+   * feel on cursor over. */
   .card-interactive {
     transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 320ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 320ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   .card-interactive:hover {
     transform: translateY(-2px);
-    box-shadow:
-      0 1px 2px rgba(15, 31, 18, 0.04),
-      0 12px 24px -8px rgba(15, 31, 18, 0.12);
+    box-shadow: var(--shadow-card-hover);
     border-color: #a8e1b8;
+  }
+
+  /* Stagger helper — assign `--i: <index>` to each child and the
+   * child gets `animation-delay: calc(var(--i) * 40ms)`. Pair with
+   * `animate-enter` for a cascade effect on mount. */
+  .stagger > * {
+    animation-delay: calc(var(--i, 0) * 40ms);
+  }
+
+  /* Press feedback — scale 0.97 on `:active` with a short 120ms
+   * transition. Applied to interactive elements (buttons, clickable
+   * cards) so the click feels tactile. */
+  .press {
+    transition: transform 120ms ease-out;
+  }
+  .press:active {
+    transform: scale(0.97);
+  }
+
+  /* The new focus ring for inputs and selects. Smooth 180ms transition
+   * into a 4px green ring + green border. Cleaner than the per-
+   * component focus styling. */
+  .focus-ring-soft {
+    transition:
+      box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .focus-ring-soft:focus-visible {
+    outline: none;
+    border-color: #1f9d55;
+    box-shadow: 0 0 0 4px var(--focus-ring);
+  }
+
+  /* Display-grade gradient text for hero numbers. Uses the plum →
+   * primary gradient so the AI Summary "good vibe" and the dashboard
+   * big-number panel read as distinct from the regular green-text
+   * gradient. */
+  .gradient-text-display {
+    background-image: linear-gradient(135deg, #7A5BD9 0%, #1f9d55 60%, #3fb46a 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* The default Card surface — explicit `bg-bg-soft` + layered shadow.
+   * Used by the `tone="elevated"` Card prop. */
+  .surface-elevated {
+    background: var(--surface-2);
+    box-shadow: var(--shadow-card);
   }
 
   /* Shimmer skeleton — light uses the mint gradient; dark uses a
