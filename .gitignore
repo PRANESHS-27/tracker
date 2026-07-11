@@ -1,16 +1,19 @@
+# dependencies
 node_modules
-.next
-out
-build
-dist
+.pnp
+.pnp.js
 
 # next.js
-next-env.d.ts
+.next/
+out/
+build/
+dist/
 
 # typescript
 *.tsbuildinfo
+next-env.d.ts
 
-# env
+# env (never commit secrets)
 .env
 .env.local
 .env*.local
@@ -20,7 +23,15 @@ next-env.d.ts
 npm-debug.log*
 build.log
 
-# editor
+# vercel
+.vercel
+
+# editor / OS
 .vscode
 .idea
 .DS_Store
+Thumbs.db
+
+# misc
+coverage
+*.tgz
